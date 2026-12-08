@@ -7,6 +7,7 @@ Educational C++ option pricing with a local Streamlit/Plotly GUI.
 - European/American binomial pricing and convergence.
 - NIFTY 50 principal-protected-note (PPN) case study: January-June 2026, approximately 1M/3M/6M.
 - PPN backtests: next-session fills, daily NAV and risk statistics vs NIFTY 50/Midcap 150 total-return indices.
+- Simple MPT allocation lab: historical two-asset weight sweep, separate cash sizing and buy-and-hold replay.
 - IV surface laboratory: observed-price inversion, 3D surface, smiles, term structure and quality diagnostics.
 
 Vasicek rates are standalone. The legacy `bsm_calc_iv.cpp` and barrier examples remain unvalidated experiments.

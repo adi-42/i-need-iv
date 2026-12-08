@@ -6,6 +6,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from market_history import HISTORY_PATH, load_history
+from mpt_gui import render_allocation
 from ppn_backtest import ENGINE, SERIES, run_backtest
 
 
@@ -201,5 +202,6 @@ def render_backtest():
         st.code(".\\.venv\\Scripts\\python.exe market_history.py", language="powershell")
     if "backtest_report" in st.session_state:
         render_backtest_report(st.session_state.backtest_report)
+        render_allocation(st.session_state.backtest_report)
     else:
         st.info("Run the backtest to compare 1M, 3M and 6M returns, daily NAV and risk statistics. No prior results are silently reused.")
