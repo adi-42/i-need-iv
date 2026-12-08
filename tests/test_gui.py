@@ -328,7 +328,7 @@ class GuiTests(unittest.TestCase):
         app = self.app()
         self.assertFalse(app.exception)
         self.assertFalse(app.error)
-        self.assertEqual([tab.label for tab in app.tabs], ["Monte Carlo", "BSM", "Binomial", "Portfolio Strats"])
+        self.assertEqual([tab.label for tab in app.tabs], ["Monte Carlo", "BSM", "Binomial", "Portfolio Strats", "PPN Backtest"])
         self.assertEqual(len(app.metric), 11)
         self.assertEqual(len(app.get("plotly_chart")), 12)
         app.selectbox(key="option").select("Put")

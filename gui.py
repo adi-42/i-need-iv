@@ -6,6 +6,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from portfolio_gui import render_portfolio
+from backtest_gui import render_backtest
 
 
 ROOT = Path(__file__).resolve().parent
@@ -398,7 +399,7 @@ if submitted or "results" not in st.session_state:
         st.session_state.pop(key, None)
 
 st.caption("Run pricers updates the first three tabs. BSM also has live sliders; Portfolio Strats has separate controls. Switching tabs does not resample Monte Carlo.")
-tabs = st.tabs(["Monte Carlo", "BSM", "Binomial", "Portfolio Strats"])
+tabs = st.tabs(["Monte Carlo", "BSM", "Binomial", "Portfolio Strats", "PPN Backtest"])
 for tab, method, render in zip(
     tabs[:3],
     ["mc", "bsm", "binomial"],
@@ -426,3 +427,6 @@ for tab, method, render in zip(
 
 with tabs[3]:
     render_portfolio()
+
+with tabs[4]:
+    render_backtest()

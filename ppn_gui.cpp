@@ -5,9 +5,9 @@
 
 int main(int argc, char* argv[]) {
     try {
-        if (argc != 12) {
+        if (argc != 12 && argc != 13) {
             throw std::invalid_argument(
-                "Usage: ppn_gui.exe capital annual_effective_yield days strike premium entry_index expiry_index lot_size call|put fractional|whole_lots premium_markup");
+                "Usage: ppn_gui.exe capital annual_effective_yield days strike premium entry_index expiry_index lot_size call|put fractional|whole_lots premium_markup [upfront_fee_fraction]");
         }
         const double capital = readDouble(argv[1], 0.01, 1e12);
         const double yield = readDouble(argv[2], 0.0, 0.5);
@@ -20,6 +20,7 @@ int main(int argc, char* argv[]) {
         const std::string option(argv[9]);
         const std::string sizing(argv[10]);
         const double markup = readDouble(argv[11], 0.0, 1.0);
+        const double feeFraction = argc == 13 ? readDouble(argv[12], 0.0, 0.1) : 0.0;
         if (days < 1 || days > 3660 || lotSize < 1 || lotSize > 1000000 ||
             (option != "call" && option != "put") || (sizing != "fractional" && sizing != "whole_lots")) {
             throw std::invalid_argument("Invalid maturity, lot size, option type or sizing mode.");
@@ -28,7 +29,11 @@ int main(int argc, char* argv[]) {
         const double years = days / 365.0;
         const double growth = std::pow(1.0 + yield, years);
         const double bondCost = capital / growth;
-        const double optionBudget = capital - bondCost;
+        const double upfrontFee = capital * feeFraction;
+        const double optionBudget = capital - bondCost - upfrontFee;
+        if (optionBudget < 0.0) {
+            throw std::invalid_argument("Upfront costs exceed the interest budget; principal protection cannot be funded.");
+        }
         const double purchasePremium = premium * (1.0 + markup);
         const double lotCost = purchasePremium * lotSize;
         const double affordableLots = optionBudget / lotCost;
@@ -45,7 +50,7 @@ int main(int argc, char* argv[]) {
         };
         const double payoff = optionPayoff(expiry);
         const double finalValue = capital + cash + payoff;
-        const double fixedIncome = capital * growth;
+        const double fixedIncome = (capital - upfrontFee) * growth;
         const double notionalRatio = units * entry / capital;
         const double budgetFraction = optionBudget / capital;
         const double minimumCapital = budgetFraction > 0.0 ? lotCost / budgetFraction : 0.0;
@@ -77,8 +82,10 @@ int main(int argc, char* argv[]) {
                   << ",\"days\":" << days << ",\"strike\":" << strike << ",\"premium\":" << premium
                   << ",\"entry_index\":" << entry << ",\"expiry_index\":" << expiry
                   << ",\"lot_size\":" << lotSize << ",\"option\":\"" << option
-                  << "\",\"sizing\":\"" << sizing << "\",\"premium_markup\":" << markup << "},"
+                  << "\",\"sizing\":\"" << sizing << "\",\"premium_markup\":" << markup
+                  << ",\"upfront_fee_fraction\":" << feeFraction << "},"
                   << "\"bond_cost\":" << bondCost << ",\"option_budget\":" << optionBudget
+                  << ",\"upfront_fee\":" << upfrontFee
                   << ",\"purchase_premium\":" << purchasePremium << ",\"lots\":" << lots
                   << ",\"units\":" << units << ",\"option_spend\":" << optionSpend
                   << ",\"idle_cash\":" << cash << ",\"option_payoff\":" << payoff

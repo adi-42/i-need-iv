@@ -112,7 +112,7 @@ def parse_options(data, entry_date, window_end, entry_spot):
     return options
 
 
-def tenor_expiries(options, entry_date):
+def tenor_expiries(options, entry_date, tenors=(1, 3, 6)):
     # Use the last listed expiry in each month, before any liquidity filtering.
     monthly = {}
     for option in options:
@@ -122,7 +122,7 @@ def tenor_expiries(options, entry_date):
     if not monthly:
         raise ValueError("No listed expiries available.")
     choices = []
-    for months in (1, 3, 6):
+    for months in tenors:
         month_index = entry_date.year * 12 + entry_date.month - 1 + months
         year, month_zero = divmod(month_index, 12)
         month = month_zero + 1
@@ -131,17 +131,17 @@ def tenor_expiries(options, entry_date):
         if abs((expiry - target).days) > 21 or expiry <= entry_date:
             raise ValueError(f"No sufficiently close listed monthly expiry for {months}M.")
         choices.append({"tenor": f"{months}M", "target_date": target.isoformat(), "expiry": expiry.isoformat()})
-    if len({choice["expiry"] for choice in choices}) != 3:
-        raise ValueError("The requested tenors must use three distinct expiries.")
+    if len({choice["expiry"] for choice in choices}) != len(tenors):
+        raise ValueError("The requested tenors must use distinct expiries.")
     return choices
 
 
-def select_contracts(study, minimum_volume=100):
+def select_contracts(study, minimum_volume=100, tenors=(1, 3, 6), include_outcomes=True):
     minimum_volume = integer(minimum_volume, "minimum volume", 1)
     entry = date.fromisoformat(study["entry_date"])
     spot = number(study["entry_spot"], "entry spot", 0.01)
     choices = []
-    for tenor in tenor_expiries(study["options"], entry):
+    for tenor in tenor_expiries(study["options"], entry, tenors):
         by_strike = {}
         for option in study["options"]:
             if option["expiry"] == tenor["expiry"]:
@@ -158,14 +158,16 @@ def select_contracts(study, minimum_volume=100):
         if not eligible:
             raise ValueError(f"{tenor['tenor']}: no call/put pair meets the entry-day liquidity and 5% strike-distance rules.")
         strike, pair = min(eligible, key=lambda item: (abs(item[0] - spot), item[0]))
-        expiry_spot = number(study["index_closes"][tenor["expiry"]], "expiry index close", 0.01)
-        choices.append({
+        choice = {
             **tenor, "days": (date.fromisoformat(tenor["expiry"]) - entry).days,
-            "entry_spot": spot, "expiry_spot": expiry_spot, "strike": strike,
+            "entry_spot": spot, "strike": strike,
             "lot_size": pair["call"]["lot_size"], "call": pair["call"], "put": pair["put"],
             "eligible_pairs": len(eligible),
             "nearest_listed_strike": min(by_strike, key=lambda value: (abs(value - spot), value)),
-        })
+        }
+        if include_outcomes:
+            choice["expiry_spot"] = number(study["index_closes"][tenor["expiry"]], "expiry index close", 0.01)
+        choices.append(choice)
     return choices
 
 

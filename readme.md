@@ -6,9 +6,10 @@ Educational C++ option pricing with a local Streamlit/Plotly GUI.
 - Black-Scholes prices, Greeks and live sensitivity sliders.
 - European/American binomial pricing and convergence.
 - NIFTY 50 principal-protected-note (PPN) case study: January-June 2026, approximately 1M/3M/6M.
+- PPN backtests: next-session fills, daily NAV and risk statistics vs NIFTY 50/Midcap 150 total-return indices.
 
 Vasicek rates are a standalone example. IV and barrier pricing remain experimental.
-PPN uses observed NSE option closes but hypothetical bond funding; it is not a rolling backtest or a guaranteed investment.
+PPN uses observed NSE closes but hypothetical bond funding. Cohorts are independent, not a rollover portfolio or a guaranteed investment.
 
 ## Run
 
@@ -22,4 +23,5 @@ python -m venv .venv
 ```
 
 Skip environment creation/install if already configured. Open http://127.0.0.1:8501.
+For daily backtest data, run `.\.venv\Scripts\python.exe market_history.py` once.
 NSE data stays local in git-ignored `.market-data`; do not redistribute without permission.
