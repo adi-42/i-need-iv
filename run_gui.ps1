@@ -11,7 +11,8 @@ $build = Join-Path $PSScriptRoot '.gui-build'
 $targets = @(
     @{ Name = 'mc_gui'; Sources = @('mc_gui.cpp', 'bsm.cpp'); Headers = @('bsm.hpp', 'gui_common.hpp') },
     @{ Name = 'pricing_gui'; Sources = @('pricing_gui.cpp', 'bsm.cpp', 'bino.cpp'); Headers = @('bsm.hpp', 'bino.hpp', 'gui_common.hpp') },
-    @{ Name = 'ppn_gui'; Sources = @('ppn_gui.cpp'); Headers = @('gui_common.hpp') }
+    @{ Name = 'ppn_gui'; Sources = @('ppn_gui.cpp'); Headers = @('gui_common.hpp') },
+    @{ Name = 'iv_gui'; Sources = @('iv_gui.cpp', 'iv.cpp', 'bsm.cpp'); Headers = @('iv.hpp', 'bsm.hpp') }
 )
 
 foreach ($target in $targets) {

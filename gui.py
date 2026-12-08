@@ -7,6 +7,7 @@ import streamlit as st
 
 from portfolio_gui import render_portfolio
 from backtest_gui import render_backtest
+from iv_gui import render_iv_surface
 
 
 ROOT = Path(__file__).resolve().parent
@@ -399,7 +400,7 @@ if submitted or "results" not in st.session_state:
         st.session_state.pop(key, None)
 
 st.caption("Run pricers updates the first three tabs. BSM also has live sliders; Portfolio Strats has separate controls. Switching tabs does not resample Monte Carlo.")
-tabs = st.tabs(["Monte Carlo", "BSM", "Binomial", "Portfolio Strats", "PPN Backtest"])
+tabs = st.tabs(["Monte Carlo", "BSM", "Binomial", "Portfolio Strats", "PPN Backtest", "IV Surface"])
 for tab, method, render in zip(
     tabs[:3],
     ["mc", "bsm", "binomial"],
@@ -430,3 +431,6 @@ with tabs[3]:
 
 with tabs[4]:
     render_backtest()
+
+with tabs[5]:
+    render_iv_surface()

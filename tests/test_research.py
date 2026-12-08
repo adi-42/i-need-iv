@@ -5,10 +5,12 @@ import json
 import math
 from pathlib import Path
 import statistics
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
+import iv_surface
 import market_history
 import ppn_backtest
 
@@ -173,6 +175,116 @@ class HistoryTests(unittest.TestCase):
                 market_history.load_history(path)
 
 
+class ImpliedVolatilityTests(unittest.TestCase):
+    def test_selected_snapshot_uses_only_that_session_and_rejects_unprepared_dates(self):
+        history = synthetic_history()
+        snapshot = iv_surface.history_snapshot(history, date(2026, 1, 5))
+        history["days"]["2026-03-30"]["indices"]["nifty50"] *= 2
+        self.assertEqual(snapshot["spot"], 101)
+        self.assertEqual(snapshot["date"], "2026-01-05")
+        with self.assertRaisesRegex(ValueError, "not a prepared trading session"):
+            iv_surface.history_snapshot(history, date(2026, 1, 3))
+
+    def test_shared_pricer_roundtrip_calls_puts_rates_and_high_volatility(self):
+        rows = [
+            [100, 100, 1, 0.05, 0.2, "call"], [100, 100, 1, -0.02, 0.35, "put"],
+            [110, 120, 0.05, 0.04, 0.6, "call"], [90, 80, 2, 0.1, 1.5, "put"],
+            [100, 100, 0.5, 0.03, 4.0, "call"],
+        ]
+        prices = iv_surface.run_batch(rows, price_mode=True)
+        recovered = iv_surface.run_batch([[*row[:4], value["model_price"], row[5]] for row, value in zip(rows, prices)])
+        for row, value in zip(rows, recovered):
+            self.assertEqual(value["status"], "ok")
+            self.assertAlmostEqual(value["iv"], row[4], delta=1e-8)
+            self.assertLessEqual(abs(value["residual"]), 1e-7)
+
+    def test_price_bounds_and_degenerate_quotes_do_not_return_fake_ivs(self):
+        results = iv_surface.run_batch([
+            [100, 100, 1, 0, 101, "call"], [120, 100, 1, 0, 1, "call"],
+            [100, 100, 1, 0, 0, "put"], [100, 100, 1, 0, 100, "call"],
+            [100, 100, 1, 0, 99.9, "call"],
+        ])
+        self.assertEqual([r["status"] for r in results],
+                         ["outside_price_bounds", "outside_price_bounds", "no_time_value", "at_upper_bound", "above_500_percent_bracket"])
+        self.assertTrue(all(r["iv"] is None for r in results))
+        failure = subprocess.run([str(iv_surface.ENGINE)], input="100 100 0 0 5 call\n", capture_output=True, text=True)
+        self.assertNotEqual(failure.returncode, 0)
+        self.assertEqual(failure.stdout, "")
+        self.assertIn("IV calculation failed", failure.stderr)
+
+    def test_forward_price_matches_independent_black_formula_and_parity(self):
+        call, put = iv_surface.run_batch([[100, 100, 1, 0.05, 0.2, kind] for kind in ("call", "put")], price_mode=True)
+        cdf = lambda x: 0.5 * math.erfc(-x / math.sqrt(2))
+        expected = math.exp(-0.05) * 100 * (cdf(0.1) - cdf(-0.1))
+        self.assertAlmostEqual(call["model_price"], expected, places=11)
+        self.assertAlmostEqual(call["model_price"] - put["model_price"], 0, places=11)
+        vega = math.exp(-0.05) * 100 * math.exp(-0.5 * 0.1 ** 2) / math.sqrt(2 * math.pi)
+        self.assertAlmostEqual(call["vega"], vega, places=11)
+
+    def test_malformed_batch_never_emits_partial_success(self):
+        failure = subprocess.run([str(iv_surface.ENGINE)], input="100 100 1 0 5 call\nbad row\n", capture_output=True, text=True)
+        self.assertNotEqual(failure.returncode, 0)
+        self.assertEqual(failure.stdout, "")
+
+    def test_flat_control_recovers_flat_surface_without_shape_warnings(self):
+        report = iv_surface.build_surface(iv_surface.flat_control())
+        self.assertTrue(report["synthetic"])
+        self.assertGreater(len(report["points"]), 20)
+        self.assertFalse(report["quality"]["strike_violations"])
+        self.assertFalse(report["quality"]["calendar_violations"])
+        for point in report["points"]:
+            self.assertAlmostEqual(point["iv"], 0.2, delta=1e-7)
+        for row in report["surface"]["iv"]:
+            for value in row:
+                if value is not None:
+                    self.assertAlmostEqual(value, 0.2, delta=1e-7)
+
+    def test_no_extrapolation_no_wide_gap_bridge_and_total_variance_interpolation(self):
+        self.assertIsNone(iv_surface.interpolate([(-0.02, 1), (0.02, 3)], -0.03))
+        self.assertIsNone(iv_surface.interpolate([(-0.04, 1), (0.04, 3)], 0))
+        self.assertEqual(iv_surface.interpolate([(-0.02, 1), (0.02, 3)], 0), 2)
+        points = [{"days": days, "maturity": days / 365, "log_moneyness": k, "iv": vol}
+                  for days, vol in [(30, 0.2), (60, 0.3)] for k in (-0.02, 0, 0.02)]
+        grid, _ = iv_surface.surface_grid(points, 0.06)
+        self.assertTrue(all(row[0] is None and row[-1] is None for row in grid["iv"]))
+        day = grid["days"][1]
+        expected_w = 0.2 ** 2 * 30 / 365 + 0.2 * (0.3 ** 2 * 60 / 365 - 0.2 ** 2 * 30 / 365)
+        self.assertAlmostEqual(grid["iv"][1][30], math.sqrt(expected_w / (day / 365)))
+
+    def test_parity_forward_requires_multiple_liquid_pairs_and_preserves_known_carry(self):
+        snapshot = iv_surface.flat_control()
+        snapshot["futures"] = []
+        expiry = "2026-03-30"
+        maturity = (date.fromisoformat(expiry) - date(2026, 1, 2)).days / 365
+        forward = iv_surface.expiry_forward(snapshot, expiry, maturity, 0.05, 100)
+        self.assertGreaterEqual(forward["parity_pairs"], 3)
+        self.assertAlmostEqual(forward["forward"], 100 * math.exp(0.03 * maturity), places=9)
+        snapshot["options"] = [q for q in snapshot["options"] if q["strike"] in (99, 101)]
+        with self.assertRaisesRegex(ValueError, "three liquid"):
+            iv_surface.expiry_forward(snapshot, expiry, maturity, 0.05, 100)
+
+    def test_bad_quotes_rejected_and_missing_forwards_not_silently_substituted(self):
+        snapshot = iv_surface.flat_control()
+        quote = next(q for q in snapshot["options"] if q["type"] == "put" and q["strike"] == 99)
+        quote["premium"] = 1e6
+        report = iv_surface.build_surface(snapshot)
+        self.assertIn("outside_price_bounds", report["quality"]["rejection_reasons"])
+        with self.assertRaisesRegex(ValueError, "No liquid OTM"):
+            iv_surface.build_surface(snapshot, minimum_volume=10001)
+        snapshot["options"].append(copy.deepcopy(snapshot["options"][0]))
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            iv_surface.build_surface(snapshot)
+
+    def test_strike_convexity_and_calendar_variance_diagnostics(self):
+        points = [
+            {"expiry": "2026-01-27", "strike": k, "maturity": 0.1, "call_equivalent": c, "quality_flags": []}
+            for k, c in [(90, 20), (100, 15), (110, 1)]
+        ]
+        self.assertTrue(any(v["type"] == "butterfly_convexity" for v in iv_surface.strike_diagnostics(points, 0.05, 0.05)))
+        points = [{"days": d, "maturity": d / 365, "log_moneyness": k, "iv": v}
+                  for d, v in [(30, 0.5), (60, 0.1)] for k in (-0.02, 0, 0.02)]
+        _, violations = iv_surface.surface_grid(points, 0.06)
+        self.assertTrue(violations)
 
 
 class ResearchGuiTests(unittest.TestCase):
@@ -199,6 +311,23 @@ class ResearchGuiTests(unittest.TestCase):
         self.assertTrue(any("Invalid archive" in e.value for e in app.error))
         self.assertEqual(app.session_state["results"], before)
 
+    def test_iv_surface_control_smile_changes_and_failure_clear_stale_charts(self):
+        app = self.app()
+        before = copy.deepcopy(app.session_state["results"])
+        app.selectbox(key="iv_source").select("Flat-volatility synthetic control")
+        app.button(key="iv_surface_run").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertTrue(app.session_state["iv_surface_report"]["synthetic"])
+        with patch("iv_surface.subprocess.run") as run:
+            app.selectbox(key="iv_smile_expiry").select("2026-06-30").run()
+        run.assert_not_called()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.session_state["results"], before)
+        with patch("iv_gui.flat_control", side_effect=ValueError("Invalid IV batch")):
+            app.button(key="iv_surface_run").click().run()
+        self.assertNotIn("iv_surface_report", app.session_state)
+        self.assertTrue(any("Invalid IV batch" in e.value for e in app.error))
 
 
 @unittest.skipUnless(market_history.HISTORY_PATH.exists(), "Local official archives are not committed.")
@@ -228,6 +357,14 @@ class LocalHistoryTests(unittest.TestCase):
             self.assertEqual(list(tri), list(history["days"]))
             self.assertTrue(all(history["days"][d]["tri"][key] == value for d, value in tri.items()))
 
+    def test_real_surface_reprices_and_has_only_otm_supported_points(self):
+        report = iv_surface.build_surface(iv_surface.market_snapshot())
+        self.assertFalse(report["synthetic"])
+        self.assertGreater(len(report["points"]), 100)
+        self.assertLess(report["quality"]["max_abs_repricing_error"], 1e-5)
+        for point in report["points"]:
+            self.assertEqual(point["type"], "put" if point["strike"] < point["forward"] else "call")
+        self.assertTrue(report["quality"]["strike_violations"])
 
 
 if __name__ == "__main__":
